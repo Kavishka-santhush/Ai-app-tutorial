@@ -1,0 +1,4 @@
+# Dependencies for this project.
+# We add a line ONLY at the moment we actually need that library.
+google-genai>=1.0.0
+python-dotenv>=1.0.0

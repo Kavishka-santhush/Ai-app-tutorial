@@ -1,0 +1,17 @@
+# Python
+__pycache__/
+*.py[cod]
+venv/
+.venv/
+
+# Secrets - NEVER commit the real environment file
+.env
+
+# IDE / OS noise
+.vscode/
+.idea/
+.DS_Store
+
+# Logs and local databases
+*.log
+*.db
