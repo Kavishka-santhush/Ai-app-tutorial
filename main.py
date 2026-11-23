@@ -9,7 +9,7 @@ from dotenv import load_dotenv
 from google import genai
 from google.genai import types
 
-from tools import check_order_status, search_faq
+from tools import check_order_status, create_support_ticket, search_faq
 
 # Read GEMINI_API_KEY / GEMINI_MODEL from the git-ignored .env file.
 load_dotenv()
@@ -26,7 +26,9 @@ Rules:
 - Be helpful, polite, and concise (2-4 sentences for simple questions).
 - Only discuss customer support topics: orders, delivery, returns, products.
 - If asked about unrelated topics, politely decline and steer back to support.
-- Never invent order details, prices, or policies you don't know."""
+- Never invent order details, prices, or policies you don't know.
+- If you cannot resolve the problem with your tools, or the customer asks
+  for a human, create a support ticket. Ask for their name if you don't know it."""
 
 # The whole "memory" of the app: one plain Python list.
 # Roles are "user" and "model" (Gemini calls the AI "model", not "assistant").
@@ -55,7 +57,7 @@ while True:
         ],
         config=types.GenerateContentConfig(
             system_instruction=SYSTEM_PROMPT,
-            tools=[check_order_status, search_faq],
+            tools=[check_order_status, search_faq, create_support_ticket],
         ),
     )
 

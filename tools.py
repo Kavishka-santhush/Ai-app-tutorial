@@ -5,6 +5,10 @@ and it decides which one to call. No AI imports in this file on purpose —
 tools are pure, testable Python.
 """
 
+import json
+from datetime import datetime, timezone
+from pathlib import Path
+
 # Pretend database. A real one would be Postgres; the function below
 # wouldn't change its signature — only its body.
 ORDERS = {
@@ -87,3 +91,43 @@ def search_faq(topic: str) -> dict:
         if faq["topic"] in topic_clean or topic_clean in faq["topic"]:
             return faq
     return {"error": f"No FAQ found for topic '{topic}'"}
+
+
+# Tickets are the first data that must SURVIVE the program exiting,
+# so unlike orders/FAQs (read-only mocks) this tool writes to disk.
+# Deliberately a JSON file, not a database: simplest thing that works.
+TICKETS_FILE = Path(__file__).parent / "tickets.json"
+
+
+def create_support_ticket(user_name: str, issue: str) -> dict:
+    """Create a support ticket for a human agent to follow up.
+
+    Use this when the problem cannot be resolved with the other tools —
+    e.g. a damaged item, a billing dispute, a lost order, or when the
+    customer explicitly asks for a human.
+
+    Args:
+        user_name: The customer's name (ask for it if not known).
+        issue: A short factual summary of the problem and what was
+            already tried or explained.
+
+    Returns:
+        The created ticket with its assigned ticket_id.
+    """
+    if TICKETS_FILE.exists():
+        tickets = json.loads(TICKETS_FILE.read_text(encoding="utf-8"))
+    else:
+        tickets = []
+
+    ticket = {
+        "ticket_id": f"T-{len(tickets) + 1:03d}",
+        "user_name": user_name,
+        "issue": issue,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "status": "open",
+    }
+    tickets.append(ticket)
+    TICKETS_FILE.write_text(
+        json.dumps(tickets, indent=2, ensure_ascii=False), encoding="utf-8"
+    )
+    return ticket
