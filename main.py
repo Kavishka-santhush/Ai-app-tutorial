@@ -9,6 +9,8 @@ from dotenv import load_dotenv
 from google import genai
 from google.genai import types
 
+from tools import check_order_status, search_faq
+
 # Read GEMINI_API_KEY / GEMINI_MODEL from the git-ignored .env file.
 load_dotenv()
 
@@ -43,8 +45,9 @@ while True:
         break
 
     # Send the FULL transcript plus this new message.
-    # This SDK version wants generation options inside a config object,
-    # and each part must be a typed object like {"text": ...} (not a bare string).
+    # tools=[...] hands our Python functions to the model: the SDK derives
+    # each schema from its docstring/type hints, and when the model asks
+    # for a call, the SDK executes the function and loops back automatically.
     response = client.models.generate_content(
         model=MODEL,
         contents=history + [
@@ -52,8 +55,18 @@ while True:
         ],
         config=types.GenerateContentConfig(
             system_instruction=SYSTEM_PROMPT,
+            tools=[check_order_status, search_faq],
         ),
     )
+
+    # Show the hidden middle turns: the function calls the model requested
+    # and the responses we fed back. This is what "agentic" looks like
+    # from the inside.
+    for turn in response.automatic_function_calling_history:
+        for part in turn.parts or []:
+            call = getattr(part, "function_call", None)
+            if call and call.name:
+                print(f"  🔧 tool: {call.name}({call.args})")
 
     # Both sides go into memory — this is the entire "state" of the app.
     history.append({"role": "user", "parts": [{"text": user_input}]})
