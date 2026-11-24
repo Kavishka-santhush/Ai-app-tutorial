@@ -4,11 +4,13 @@ Run with the venv active:  python main.py
 """
 
 import os
+import uuid
 
 from dotenv import load_dotenv
 from google import genai
 from google.genai import types
 
+import db
 from tools import check_order_status, create_support_ticket, search_faq
 
 # Read GEMINI_API_KEY / GEMINI_MODEL from the git-ignored .env file.
@@ -30,11 +32,19 @@ Rules:
 - If you cannot resolve the problem with your tools, or the customer asks
   for a human, create a support ticket. Ask for their name if you don't know it."""
 
-# The whole "memory" of the app: one plain Python list.
-# Roles are "user" and "model" (Gemini calls the AI "model", not "assistant").
-history = []
+# The memory now lives in SQLite — survives restarts.
+db.init_db()
+# Resume the last session, or start a fresh one on first ever run.
+session_id = db.latest_session_id() or uuid.uuid4().hex[:8]
+history = db.load_history(session_id)
 
-print("Support bot v0.2 — type 'exit' to quit.\n")
+if history:
+    print(f"Welcome back — resumed session {session_id} "
+          f"({len(history)} messages).\n")
+else:
+    print(f"New session {session_id}.\n")
+
+print("Support bot v0.3 — type 'exit' to quit, '/new' for a fresh chat.\n")
 
 while True:
     user_input = input("you > ").strip()
@@ -45,6 +55,14 @@ while True:
     if user_input.lower() in {"exit", "quit"}:
         print("bye!")
         break
+
+    if user_input.lower() == "/new":
+        # Old rows stay in the DB (history is never destroyed) — we just
+        # stop a new conversation in a new session id.
+        session_id = uuid.uuid4().hex[:8]
+        history = []
+        print(f"Started fresh session {session_id}.\n")
+        continue
 
     # Send the FULL transcript plus this new message.
     # tools=[...] hands our Python functions to the model: the SDK derives
@@ -70,7 +88,10 @@ while True:
             if call and call.name:
                 print(f"  🔧 tool: {call.name}({call.args})")
 
-    # Both sides go into memory — this is the entire "state" of the app.
+    # Persist BOTH sides, then mirror into the in-memory list. The list is
+    # now just a cache of what's in the DB — one reload-free turn loop.
+    db.save_message(session_id, "user", user_input)
+    db.save_message(session_id, "model", response.text)
     history.append({"role": "user", "parts": [{"text": user_input}]})
     history.append({"role": "model", "parts": [{"text": response.text}]})
 
