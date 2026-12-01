@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { fetchEventSource } from "@microsoft/fetch-event-source";
 
 const API = "http://127.0.0.1:8000";
 const SESSION_KEY = "sahana_session"; // the name of OUR key in localStorage
@@ -59,58 +60,45 @@ export default function App() {
     setPending(true);
 
     try {
-      const res = await fetch(`${API}/chat/stream`, {
+      // The library handles POST + SSE parsing (chunks, framing, decoding).
+      // We only say what to DO when events arrive — pure callbacks.
+      await fetchEventSource(`${API}/chat/stream`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           message: text,
           session_id: sessionIdRef.current, // null on first turn -> server mints
         }),
-      });
-      if (!res.ok) throw new Error(`API error ${res.status}`);
+        openWhenHidden: true, // keep streaming if the tab is backgrounded
 
-      // Bot bubble appears empty, then GROWS token by token below.
-      setMessages((prev) => [...prev, { role: "bot", text: "", toolCalls: [] }]);
+        onopen: async (res) => {
+          if (!res.ok) throw new Error(`API error ${res.status}`);
+          // Bot bubble appears empty, then onmessage GROWS it.
+          setMessages((prev) => [...prev, { role: "bot", text: "", toolCalls: [] }]);
+        },
 
-      // EventSource can't do POST bodies, so we read the SSE stream
-      // ourselves: fetch -> ReadableStream -> manual event framing.
-      const reader = res.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = "";
-
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-
-        // Network chunks ignore our event boundaries. Only consume complete
-        // events (terminated by a blank line); the partial tail waits.
-        let idx;
-        while ((idx = buffer.indexOf("\n\n")) !== -1) {
-          const rawEvent = buffer.slice(0, idx);
-          buffer = buffer.slice(idx + 2);
-          const dataLine = rawEvent
-            .split("\n")
-            .find((l) => l.startsWith("data:"));
-          if (!dataLine) continue;
-          const event = JSON.parse(dataLine.slice(5));
-
+        onmessage: (ev) => {
+          const event = JSON.parse(ev.data); // one line per event, pre-split
           if (event.token) {
             patchLast((m) => ({ ...m, text: m.text + event.token }));
           }
-          if (event.error) throw new Error(event.error);
           if (event.done) {
             sessionIdRef.current = event.session_id;
             localStorage.setItem(SESSION_KEY, event.session_id);
             patchLast((m) => ({ ...m, toolCalls: event.tool_calls }));
           }
-        }
-      }
+          if (event.error) throw new Error(event.error);
+        },
+
+        // Rethrow = tell the library NOT to auto-reconnect. A chat POST
+        // must never be silently re-sent (double replies, double costs).
+        onerror: (err) => {
+          throw err;
+        },
+      });
     } catch (err) {
       setMessages((prev) => {
         const last = prev[prev.length - 1];
-        // If our empty bot bubble exists, fill IT with the warning;
-        // only add a new bubble if the stream never started.
         if (last?.role === "bot" && !last.text) {
           const next = [...prev];
           next[next.length - 1] = { ...last, text: `⚠️ ${err.message}` };
