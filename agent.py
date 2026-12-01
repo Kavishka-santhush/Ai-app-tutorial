@@ -64,3 +64,55 @@ def chat_turn(session_id: str, user_input: str) -> dict:
     db.save_message(session_id, "model", response.text)
 
     return {"reply": response.text, "tool_calls": tool_calls}
+
+
+def chat_turn_stream(session_id: str, user_input: str):
+    """Generator twin of chat_turn: yields small dicts as tokens arrive.
+
+    Protocol (one JSON object per SSE event):
+      {"token": "..."}                  repeated, as generated
+      {"done": true, "session_id": ..., "tool_calls": [...]}   exactly once,
+                                                                 last
+    Messages are persisted here at the END, exactly like chat_turn —
+    streaming changes delivery, not the source of truth.
+    """
+    history = db.load_history(session_id)
+
+    stream = client.models.generate_content_stream(
+        model=MODEL,
+        contents=history + [
+            {"role": "user", "parts": [{"text": user_input}]},
+        ],
+        config=types.GenerateContentConfig(
+            system_instruction=SYSTEM_PROMPT,
+            tools=[check_order_status, search_faq, create_support_ticket],
+        ),
+    )
+
+    pieces = []
+    tool_calls = []
+    for chunk in stream:
+        if chunk.candidates:
+            for part in chunk.candidates[0].content.parts or []:
+                text = getattr(part, "text", None)
+                if text:
+                    pieces.append(text)
+                    yield {"token": text}
+        # The last chunk carries the hidden tool-loop turns.
+        afc = getattr(chunk, "automatic_function_calling_history", None)
+        if afc:
+            tool_calls = []
+            for turn in afc:
+                for part in turn.parts or []:
+                    call = getattr(part, "function_call", None)
+                    if call and call.name:
+                        tool_calls.append(
+                            {"name": call.name, "args": dict(call.args or {})}
+                        )
+
+    reply = "".join(pieces)
+    if reply:
+        db.save_message(session_id, "user", user_input)
+        db.save_message(session_id, "model", reply)
+
+    yield {"done": True, "session_id": session_id, "tool_calls": tool_calls}

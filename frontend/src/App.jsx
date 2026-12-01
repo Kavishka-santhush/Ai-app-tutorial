@@ -39,6 +39,16 @@ export default function App() {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, pending]);
 
+  // Immutably patch the LAST bubble — React re-renders on new references,
+  // so mutating messages[last] would update data but show nothing.
+  function patchLast(patchFn) {
+    setMessages((prev) => {
+      const next = [...prev];
+      next[next.length - 1] = patchFn(next[next.length - 1]);
+      return next;
+    });
+  }
+
   async function send() {
     const text = input.trim();
     if (!text || pending) return;
@@ -49,7 +59,7 @@ export default function App() {
     setPending(true);
 
     try {
-      const res = await fetch(`${API}/chat`, {
+      const res = await fetch(`${API}/chat/stream`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -58,19 +68,59 @@ export default function App() {
         }),
       });
       if (!res.ok) throw new Error(`API error ${res.status}`);
-      const data = await res.json();
-      sessionIdRef.current = data.session_id; // keep the handle for later turns
-      localStorage.setItem(SESSION_KEY, data.session_id); // survive refresh
 
-      setMessages((prev) => [
-        ...prev,
-        { role: "bot", text: data.reply, toolCalls: data.tool_calls },
-      ]);
+      // Bot bubble appears empty, then GROWS token by token below.
+      setMessages((prev) => [...prev, { role: "bot", text: "", toolCalls: [] }]);
+
+      // EventSource can't do POST bodies, so we read the SSE stream
+      // ourselves: fetch -> ReadableStream -> manual event framing.
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+
+        // Network chunks ignore our event boundaries. Only consume complete
+        // events (terminated by a blank line); the partial tail waits.
+        let idx;
+        while ((idx = buffer.indexOf("\n\n")) !== -1) {
+          const rawEvent = buffer.slice(0, idx);
+          buffer = buffer.slice(idx + 2);
+          const dataLine = rawEvent
+            .split("\n")
+            .find((l) => l.startsWith("data:"));
+          if (!dataLine) continue;
+          const event = JSON.parse(dataLine.slice(5));
+
+          if (event.token) {
+            patchLast((m) => ({ ...m, text: m.text + event.token }));
+          }
+          if (event.error) throw new Error(event.error);
+          if (event.done) {
+            sessionIdRef.current = event.session_id;
+            localStorage.setItem(SESSION_KEY, event.session_id);
+            patchLast((m) => ({ ...m, toolCalls: event.tool_calls }));
+          }
+        }
+      }
     } catch (err) {
-      setMessages((prev) => [
-        ...prev,
-        { role: "bot", text: `⚠️ ${err.message}. Is uvicorn running?`, toolCalls: [] },
-      ]);
+      setMessages((prev) => {
+        const last = prev[prev.length - 1];
+        // If our empty bot bubble exists, fill IT with the warning;
+        // only add a new bubble if the stream never started.
+        if (last?.role === "bot" && !last.text) {
+          const next = [...prev];
+          next[next.length - 1] = { ...last, text: `⚠️ ${err.message}` };
+          return next;
+        }
+        return [
+          ...prev,
+          { role: "bot", text: `⚠️ ${err.message}. Is uvicorn running?`, toolCalls: [] },
+        ];
+      });
     } finally {
       setPending(false);
     }
@@ -107,9 +157,14 @@ export default function App() {
               </div>
             )}
             {m.text}
+            {pending && m.role === "bot" && i === messages.length - 1 && (
+              <span className="cursor">▍</span>
+            )}
           </div>
         ))}
-        {pending && <div className="bubble bot typing">typing…</div>}
+        {pending && messages.at(-1)?.role !== "bot" && (
+          <div className="bubble bot typing">typing…</div>
+        )}
         <div ref={bottomRef} />
       </div>
 

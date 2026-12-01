@@ -74,6 +74,13 @@ body {
 }
 .bubble.typing { color: #64748b; font-style: italic; }
 
+.cursor {
+  animation: blink 1s steps(2) infinite;
+  color: #14532d;
+  margin-left: 1px;
+}
+@keyframes blink { 50% { opacity: 0; } }
+
 .tools { margin-bottom: 4px; }
 .tool-badge {
   display: inline-block;

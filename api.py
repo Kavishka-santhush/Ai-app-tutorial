@@ -4,10 +4,12 @@ Run (venv active):  uvicorn api:app --reload
 Then open          http://127.0.0.1:8000/docs   <- free interactive docs
 """
 
+import json
 import uuid
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 import agent
@@ -58,3 +60,24 @@ def history(session_id: str) -> dict:
     Unknown session returns an empty list, not an error — a brand-new
     client legitimately has no history yet."""
     return {"messages": db.get_messages(session_id)}
+
+
+@app.post("/chat/stream")
+def chat_stream(req: ChatRequest) -> StreamingResponse:
+    """SSE version of /chat: one `data: {json}` event per token, then a
+    final `done` event. The generator below is consumed lazily — each
+    yield flushes to the client immediately."""
+    session_id = req.session_id or uuid.uuid4().hex[:8]
+
+    def event_feed():
+        try:
+            for event in agent.chat_turn_stream(session_id, req.message):
+                yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
+        except Exception as exc:  # mid-stream failure: report as an event
+            yield f"data: {json.dumps({'error': str(exc)})}\n\n"
+
+    return StreamingResponse(
+        event_feed(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
