@@ -72,3 +72,16 @@ def save_message(session_id: str, role: str, content: str) -> None:
             " VALUES (?, ?, ?, ?)",
             (session_id, role, content, datetime.now(timezone.utc).isoformat()),
         )
+
+
+def get_messages(session_id: str) -> list[dict]:
+    """Plain message rows for the /history API — the client's view of a
+    session, separate from load_history()'s Gemini-API shape. Two consumers,
+    two shapes: never force one caller's format onto another."""
+    with get_conn() as conn:
+        rows = conn.execute(
+            "SELECT role, content, created_at FROM messages"
+            " WHERE session_id = ? ORDER BY id",
+            (session_id,),
+        ).fetchall()
+    return [dict(r) for r in rows]

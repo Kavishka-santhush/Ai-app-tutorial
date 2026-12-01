@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 
 const API = "http://127.0.0.1:8000";
+const SESSION_KEY = "sahana_session"; // the name of OUR key in localStorage
 
 export default function App() {
   // Three pieces of state = the whole app. React UI = render(state),
@@ -10,6 +11,28 @@ export default function App() {
   const [pending, setPending] = useState(false); // true while awaiting the API
   const sessionIdRef = useRef(null); // survives renders WITHOUT triggering them
   const bottomRef = useRef(null);
+
+  // MOUNT effect (empty deps = run once when the page appears).
+  // Restore last session from localStorage, then pull its history.
+  useEffect(() => {
+    const saved = localStorage.getItem(SESSION_KEY);
+    if (!saved) return; // first ever visit — nothing to restore
+    sessionIdRef.current = saved;
+    fetch(`${API}/history/${saved}`)
+      .then((res) => res.json())
+      .then((data) =>
+        setMessages(
+          data.messages.map((m) => ({
+            role: m.role === "model" ? "bot" : "user",
+            text: m.content,
+          }))
+        )
+      )
+      .catch(() => {
+        // Server down mid-restore: start clean rather than show a broken list.
+        localStorage.removeItem(SESSION_KEY);
+      });
+  }, []);
 
   // Auto-scroll to the newest bubble whenever messages change.
   useEffect(() => {
@@ -37,6 +60,7 @@ export default function App() {
       if (!res.ok) throw new Error(`API error ${res.status}`);
       const data = await res.json();
       sessionIdRef.current = data.session_id; // keep the handle for later turns
+      localStorage.setItem(SESSION_KEY, data.session_id); // survive refresh
 
       setMessages((prev) => [
         ...prev,
@@ -52,11 +76,21 @@ export default function App() {
     }
   }
 
+  function newChat() {
+    // DB rows are NEVER deleted — we just stop pointing at that session.
+    localStorage.removeItem(SESSION_KEY);
+    sessionIdRef.current = null;
+    setMessages([]);
+  }
+
   return (
     <div className="chat">
       <header className="chat-header">
-        <h1>Sahana</h1>
-        <span>Electronics Shop Support</span>
+        <div>
+          <h1>Sahana</h1>
+          <span>Electronics Shop Support</span>
+        </div>
+        <button className="new-chat" onClick={newChat}>New chat</button>
       </header>
 
       <div className="chat-log">

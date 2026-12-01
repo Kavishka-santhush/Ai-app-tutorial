@@ -25,9 +25,22 @@ body {
   padding: 14px 20px;
   background: #14532d;
   color: #fff;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
 }
 .chat-header h1 { margin: 0; font-size: 1.15rem; }
 .chat-header span { font-size: 0.8rem; opacity: 0.8; }
+.new-chat {
+  background: rgba(255, 255, 255, 0.15);
+  color: #fff;
+  border: 1px solid rgba(255, 255, 255, 0.4);
+  border-radius: 999px;
+  padding: 6px 14px;
+  font-size: 0.85rem;
+  cursor: pointer;
+}
+.new-chat:hover { background: rgba(255, 255, 255, 0.28); }
 
 .chat-log {
   flex: 1;

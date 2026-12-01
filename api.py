@@ -11,6 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
 import agent
+import db
 
 app = FastAPI(title="Sahana Support API")
 
@@ -49,3 +50,11 @@ def chat(req: ChatRequest) -> ChatResponse:
     session_id = req.session_id or uuid.uuid4().hex[:8]
     result = agent.chat_turn(session_id, req.message)
     return ChatResponse(session_id=session_id, **result)
+
+
+@app.get("/history/{session_id}")
+def history(session_id: str) -> dict:
+    """Read path param: /history/a1b2c3 -> that session's messages.
+    Unknown session returns an empty list, not an error — a brand-new
+    client legitimately has no history yet."""
+    return {"messages": db.get_messages(session_id)}
