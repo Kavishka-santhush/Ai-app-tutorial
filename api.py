@@ -7,11 +7,21 @@ Then open          http://127.0.0.1:8000/docs   <- free interactive docs
 import uuid
 
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
 import agent
 
 app = FastAPI(title="Sahana Support API")
+
+# CORS: the browser blocks cross-origin requests (5173 -> 8000) UNLESS the
+# server names the allowed origins. Exact origin only — never "*" in real apps.
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
+    allow_methods=["GET", "POST"],
+    allow_headers=["Content-Type"],
+)
 
 
 # --- Schemas: FastAPI validates incoming JSON against these classes. ---

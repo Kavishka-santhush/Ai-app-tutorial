@@ -15,3 +15,7 @@ venv/
 # Logs and local databases
 *.log
 *.db
+
+# Node / frontend
+node_modules/
+dist/
