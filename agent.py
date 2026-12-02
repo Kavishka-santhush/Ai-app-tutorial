@@ -61,7 +61,7 @@ def chat_turn(session_id: str, user_input: str) -> dict:
                 tool_calls.append({"name": call.name, "args": dict(call.args or {})})
 
     db.save_message(session_id, "user", user_input)
-    db.save_message(session_id, "model", response.text)
+    db.save_message(session_id, "model", response.text, tool_calls=tool_calls)
 
     return {"reply": response.text, "tool_calls": tool_calls}
 
@@ -113,6 +113,6 @@ def chat_turn_stream(session_id: str, user_input: str):
     reply = "".join(pieces)
     if reply:
         db.save_message(session_id, "user", user_input)
-        db.save_message(session_id, "model", reply)
+        db.save_message(session_id, "model", reply, tool_calls=tool_calls)
 
     yield {"done": True, "session_id": session_id, "tool_calls": tool_calls}

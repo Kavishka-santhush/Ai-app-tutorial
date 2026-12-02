@@ -5,6 +5,7 @@ install, it's in Python's standard library. (agent.db is git-ignored;
 data is never committed, only the code that creates it.)
 """
 
+import json
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
@@ -21,25 +22,38 @@ def get_conn() -> sqlite3.Connection:
     return conn
 
 
+# --- Migrations: numbered, forward-only schema steps. ---------------------
+# The DB file stores its own version in SQLite's PRAGMA user_version.
+# On startup we run every step AHEAD of that number, exactly once.
+# RULE: never edit an old entry — only append 3, 4, 5...
+MIGRATIONS = {
+    1: """
+    CREATE TABLE IF NOT EXISTS messages (
+        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+        session_id TEXT NOT NULL,
+        role       TEXT NOT NULL,              -- 'user' or 'model'
+        content    TEXT NOT NULL,
+        created_at TEXT NOT NULL               -- UTC ISO-8601
+    );
+    CREATE INDEX IF NOT EXISTS idx_messages_session
+        ON messages (session_id, id);
+    """,
+    # SQL comment style (-- ) belongs INSIDE the string; here it's Python, so #.
+    2: "ALTER TABLE messages ADD COLUMN tool_calls TEXT",  # JSON list, NULL for old rows
+}
+
+
 def init_db() -> None:
-    """Create the schema IF it doesn't exist. Safe to call every startup."""
+    """Create or upgrade the schema to the latest MIGRATIONS version."""
     with get_conn() as conn:
-        conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS messages (
-                id         INTEGER PRIMARY KEY AUTOINCREMENT,
-                session_id TEXT NOT NULL,
-                role       TEXT NOT NULL,              -- 'user' or 'model'
-                content    TEXT NOT NULL,
-                created_at TEXT NOT NULL               -- UTC ISO-8601
-            )
-            """
-        )
-        # Index: we always fetch one session's messages in insertion order.
-        conn.execute(
-            "CREATE INDEX IF NOT EXISTS idx_messages_session"
-            " ON messages (session_id, id)"
-        )
+        version = conn.execute("PRAGMA user_version").fetchone()[0]
+        target = max(MIGRATIONS)
+        for step in range(version + 1, target + 1):
+            conn.executescript(MIGRATIONS[step])
+            # PRAGMA can't take a ? placeholder; `step` is our own int key,
+            # never user input — safe by construction.
+            conn.execute(f"PRAGMA user_version = {step}")
+            print(f"db: migrated to schema v{step}")
 
 
 def latest_session_id() -> str | None:
@@ -65,12 +79,20 @@ def load_history(session_id: str) -> list[dict]:
     ]
 
 
-def save_message(session_id: str, role: str, content: str) -> None:
+def save_message(
+    session_id: str, role: str, content: str, tool_calls: list | None = None
+) -> None:
     with get_conn() as conn:
         conn.execute(
-            "INSERT INTO messages (session_id, role, content, created_at)"
-            " VALUES (?, ?, ?, ?)",
-            (session_id, role, content, datetime.now(timezone.utc).isoformat()),
+            "INSERT INTO messages (session_id, role, content, created_at, tool_calls)"
+            " VALUES (?, ?, ?, ?, ?)",
+            (
+                session_id,
+                role,
+                content,
+                datetime.now(timezone.utc).isoformat(),
+                json.dumps(tool_calls) if tool_calls else None,
+            ),
         )
 
 
@@ -80,8 +102,18 @@ def get_messages(session_id: str) -> list[dict]:
     two shapes: never force one caller's format onto another."""
     with get_conn() as conn:
         rows = conn.execute(
-            "SELECT role, content, created_at FROM messages"
+            "SELECT role, content, created_at, tool_calls FROM messages"
             " WHERE session_id = ? ORDER BY id",
             (session_id,),
         ).fetchall()
-    return [dict(r) for r in rows]
+    return [
+        {
+            "role": r["role"],
+            "content": r["content"],
+            "created_at": r["created_at"],
+            # Pre-migration rows have NULL; the API promises a list, so
+            # normalize at the boundary — the client never sees None.
+            "tool_calls": json.loads(r["tool_calls"]) if r["tool_calls"] else [],
+        }
+        for r in rows
+    ]

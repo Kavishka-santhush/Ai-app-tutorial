@@ -26,6 +26,7 @@ export default function App() {
           data.messages.map((m) => ({
             role: m.role === "model" ? "bot" : "user",
             text: m.content,
+            toolCalls: m.tool_calls, // now stored per-message since schema v2
           }))
         )
       )
