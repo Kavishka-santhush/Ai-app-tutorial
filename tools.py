@@ -131,3 +131,54 @@ def create_support_ticket(user_name: str, issue: str) -> dict:
         json.dumps(tickets, indent=2, ensure_ascii=False), encoding="utf-8"
     )
     return ticket
+
+
+# --- Tool registry --------------------------------------------------------
+# MUST sit after every tool function is defined (Python runs top-to-bottom).
+# Gemini's SDK derives schemas from the functions themselves; OpenRouter
+# needs explicit JSON Schema. One registry carries BOTH: "code as data".
+
+TOOL_SPECS = [
+    {
+        "name": "check_order_status",
+        "func": check_order_status,
+        "description": "Look up the live status of a customer order by its "
+        "order ID (e.g. ORD-1001). Use when asked where an order is, when it "
+        "will arrive, or about shipping/tracking status.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "order_id": {"type": "string", "description": "Order reference, e.g. ORD-1001"}
+            },
+            "required": ["order_id"],
+        },
+    },
+    {
+        "name": "search_faq",
+        "func": search_faq,
+        "description": "Search the shop's policy knowledge base (returns, "
+        "shipping, warranty). Use for policy questions, NOT specific orders.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "topic": {"type": "string", "description": "What to look up, e.g. returns"}
+            },
+            "required": ["topic"],
+        },
+    },
+    {
+        "name": "create_support_ticket",
+        "func": create_support_ticket,
+        "description": "Create a support ticket for a human agent. Use when "
+        "the problem cannot be resolved with other tools, or the customer "
+        "asks for a human. Ask the customer's name first if unknown.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "user_name": {"type": "string", "description": "Customer name"},
+                "issue": {"type": "string", "description": "Short factual summary of the problem"},
+            },
+            "required": ["user_name", "issue"],
+        },
+    },
+]

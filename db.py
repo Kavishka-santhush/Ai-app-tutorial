@@ -65,20 +65,6 @@ def latest_session_id() -> str | None:
     return row["session_id"] if row else None
 
 
-def load_history(session_id: str) -> list[dict]:
-    """Return the session's messages in the exact shape the Gemini API
-    expects, so main.py can use them as its `contents` directly."""
-    with get_conn() as conn:
-        rows = conn.execute(
-            "SELECT role, content FROM messages"
-            " WHERE session_id = ? ORDER BY id",
-            (session_id,),
-        ).fetchall()
-    return [
-        {"role": r["role"], "parts": [{"text": r["content"]}]} for r in rows
-    ]
-
-
 def save_message(
     session_id: str, role: str, content: str, tool_calls: list | None = None
 ) -> None:
@@ -97,9 +83,8 @@ def save_message(
 
 
 def get_messages(session_id: str) -> list[dict]:
-    """Plain message rows for the /history API — the client's view of a
-    session, separate from load_history()'s Gemini-API shape. Two consumers,
-    two shapes: never force one caller's format onto another."""
+    """Plain message rows — used by BOTH the /history API and the agent core.
+    Provider-specific wire shapes live in providers.py, not here."""
     with get_conn() as conn:
         rows = conn.execute(
             "SELECT role, content, created_at, tool_calls FROM messages"
